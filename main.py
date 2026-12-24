@@ -21,19 +21,28 @@ MAX_BYTES = 1_048_576
 def check_png(data: bytes) -> tuple[int, int]:
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("not a PNG")
-    pos, width, height = 8, None, None
+    pos, width, height, saw_iend = 8, None, None, False
     while pos < len(data):
+        if pos + 12 > len(data):
+            raise ValueError("truncated PNG chunk header")
         (length,) = struct.unpack(">I", data[pos:pos + 4])
+        if pos + 12 + length > len(data):
+            raise ValueError("truncated PNG chunk body")
         kind = data[pos + 4:pos + 8]
         body = data[pos + 8:pos + 8 + length]
         (crc,) = struct.unpack(">I", data[pos + 8 + length:pos + 12 + length])
         if binascii.crc32(kind + body) & 0xFFFFFFFF != crc:
             raise ValueError(f"bad CRC in {kind!r}")
         if kind == b"IHDR":
+            if length < 8:
+                raise ValueError("short IHDR chunk")
             width, height = struct.unpack(">II", body[:8])
         pos += 12 + length
         if kind == b"IEND":
+            saw_iend = True
             break
+    if not saw_iend:
+        raise ValueError("missing IEND chunk")
     if (width, height) != (1024, 1024):
         raise ValueError(f"expected 1024x1024, got {width}x{height}")
     return width, height
